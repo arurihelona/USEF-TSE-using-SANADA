@@ -229,10 +229,10 @@ Because no architectural ablation against a fixed-embedding baseline was conduct
 
 ## 7. APPLICATION DEVELOPMENT AND DEMONSTRATION
 
-The Stage C checkpoint (`best_stage_c_sanada.pt`) is integrated into a local client–server web application (Figure 5.1) built with React, Vite and Tailwind CSS (`frontend-user`) communicating via HTTP REST with FastAPI and Uvicorn (`--workers 1`, `backend/app.py`).
+The Stage C checkpoint (`best_stage_c_sanada.pt`) is integrated into a local client–server web application (Figure 7.1) built with React, Vite and Tailwind CSS (`frontend-user`) communicating via HTTP REST with FastAPI and Uvicorn (`--workers 1`, `backend/app.py`).
 
-> **[Insert Figure 5.1 here]** (`docs/figures/figure_5_1_system_architecture.png`)  
-> *Figure 5.1: Client–server architecture of the USEF-TSE web application.*
+> **[Insert Figure 7.1 here]** (`docs/figures/figure_5_1_system_architecture.png`)  
+> *Figure 7.1: Client–server architecture of the USEF-TSE web application.*
 
 Verified FastAPI endpoints in `backend/app.py`:
 
@@ -245,11 +245,11 @@ Verified FastAPI endpoints in `backend/app.py`:
 | `/api/extract` | Run target speaker extraction on uploaded mixture and reference |
 | `/api/audio/{filename}` | Stream/download extracted audio (protected by `_active_audio_lock` and TTL cleanup) |
 
-> **[Insert Figure 5.2 here]** (`docs/figures/figure_5_2_input_interface.png`)  
-> *Figure 5.2: Application input interface showing uploaded 8 s mixture (`mixed_speaker.wav`) and reference (`speaker_a_ref.wav`) recordings with the Extract Speaker control.*
+> **[Insert Figure 7.2 here]** (`docs/figures/figure_5_2_input_interface.png`)  
+> *Figure 7.2: Application input interface showing uploaded 8 s mixture (`mixed_speaker.wav`) and reference (`speaker_a_ref.wav`) recordings with the Extract Speaker control.*
 
-> **[Insert Figure 5.3 here]** (`docs/figures/figure_5_3_output_interface.png`)  
-> *Figure 5.3: Application output interface showing isolated target speaker playback (`extracted_speaker.wav`), CPU inference latency (`14.83 s` for an `8 s` recording), and download control.*
+> **[Insert Figure 7.3 here]** (`docs/figures/figure_5_3_output_interface.png`)  
+> *Figure 7.3: Application output interface showing isolated target speaker playback (`extracted_speaker.wav`), CPU inference latency (`14.83 s` for an `8 s` recording), and download control.*
 
 ---
 
@@ -281,10 +281,10 @@ Under the baseline-comparison protocol (`1,500` cases), Stage C achieved `11.68 
 ---
 
 ## REFERENCES
-[1] B. Zeng and M. Li, "USEF-TSE: Universal Speaker Embedding Free Target Speaker Extraction," *IEEE Transactions on Audio, Speech, and Language Processing*, 2025 (arXiv preprint arXiv:2409.02615, 2024).  
-[2] Z.-Q. Wang, S. Cornell, S. Choi, Y. Lee, B.-Y. Kim, and S. Watanabe, "TF-GridNet: Integrating Full- and Sub-Band Modeling for Speech Separation," *IEEE/ACM Transactions on Audio, Speech, and Language Processing*, vol. 31, pp. 3221–3236, 2023.  
-[3] J. Zhao, S. Gao, and T. Shinozaki, "Time-Domain Target-Speaker Speech Separation with Waveform-Based Speaker Embedding," in *Proc. Interspeech*, 2020.  
-[4] F. Hao, X. Li, and C. Zheng, "X-TF-GridNet: A Time–Frequency Domain Target Speaker Extraction Network with Adaptive Speaker Embedding Fusion," *Information Fusion*, 2024.  
+[1] B. Zeng and M. Li, "USEF-TSE: Universal Speaker Embedding Free Target Speaker Extraction," *IEEE Transactions on Audio, Speech, and Language Processing*, vol. 33, pp. 2110–2124, 2025, doi: 10.1109/TASLPRO.2025.3572756.  
+[2] Z.-Q. Wang, S. Cornell, S. Choi, Y. Lee, B.-Y. Kim, and S. Watanabe, "TF-GridNet: Integrating Full- and Sub-Band Modeling for Speech Separation," *IEEE/ACM Transactions on Audio, Speech, and Language Processing*, vol. 31, pp. 3221–3236, 2023, doi: 10.1109/TASLP.2023.3304482.  
+[3] J. Zhao, S. Gao, and T. Shinozaki, "Time-Domain Target-Speaker Speech Separation with Waveform-Based Speaker Embedding," in *Proc. Interspeech*, 2020, doi: 10.21437/Interspeech.2020-2108.  
+[4] F. Hao, X. Li, and C. Zheng, "X-TF-GridNet: A Time–Frequency Domain Target Speaker Extraction Network with Adaptive Speaker Embedding Fusion," *Information Fusion*, vol. 112, Art. no. 102550, 2024, doi: 10.1016/j.inffus.2024.102550.  
 
 ---
 
