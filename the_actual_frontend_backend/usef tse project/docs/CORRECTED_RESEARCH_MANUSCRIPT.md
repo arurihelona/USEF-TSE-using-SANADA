@@ -52,7 +52,7 @@ Pretrained TSE models evaluated on two-speaker benchmarks (such as WSJ0-2mix) do
 
 ### 1.5 Research Contributions
 - **Pretrained model adaptation:** Empirical adaptation of a speaker-embedding-free USEF-TFGridNet model to the SANADA multi-speaker dataset.
-- **Progressive fine-tuning:** Implementation and analysis of a three-stage training pipeline (Stages A, B and C), including documentation of actual `ConcatDataset` curriculum proportions.
+- **Progressive fine-tuning:** Implementation and analysis of a three-stage training pipeline (Stages A, B and C), including documentation of actual mixed-speaker `ConcatDataset` proportions.
 - **Multi-protocol evaluation:** Quantitative evaluation across 1,500 held-out target extraction cases under both the baseline-comparison protocol and a 4,500-record three-model evaluation with interferer-leakage analysis.
 - **Application integration:** Deployment of the Stage C checkpoint in a local React, FastAPI and PyTorch web application.
 
@@ -85,10 +85,17 @@ While USEF-TFGridNet is effective on standard two-speaker benchmarks, its adapta
 ## 3. METHODOLOGY
 
 ### 3.1 Problem Formulation
-Given an observed multi-speaker mixture waveform $x(t)$ containing $N$ simultaneous speakers:
-$$x(t) = \sum_{i=1}^{N} g_i s_i(t)$$
-where $s_i(t)$ is the speech signal of speaker $i$ and $g_i$ is the linear gain applied to source slot $i$ during mixture generation (noting that stored waveforms may also reflect finite-precision mixing, quantization and clipping), and an enrollment reference waveform $r(t)$ belonging to the desired speaker, the USEF-TFGridNet model $f_\theta$ estimates the desired source from the gain-adjusted mixture and its enrollment reference:
-$$\hat{s}(t) = f_\theta(x(t), r(t))$$
+Given an observed multi-speaker mixture waveform `x(t)` containing `N` simultaneous speakers:
+
+```text
+x(t) = ∑_{i=1}^{N} g_i · s_i(t)
+```
+
+where `s_i(t)` is the speech signal of speaker `i` and `g_i` is the linear gain applied to source slot `i` during mixture generation (noting that stored waveforms may also reflect finite-precision mixing, quantization and clipping), and an enrollment reference waveform `r(t)` belonging to the desired speaker, the USEF-TFGridNet model `f_θ` estimates the desired source from the gain-adjusted mixture and its enrollment reference:
+
+```text
+s_hat(t) = f_θ(x(t), r(t))
+```
 
 ### 3.2 Dataset Description and Preparation
 The system is fine-tuned and evaluated on the SANADA multi-speaker speech dataset, which contains `3,600` mixture recordings (`1,200` each for two-, four- and nine-speaker configurations). Each configuration is partitioned into `1,000` training, `100` validation and `100` test mixtures, totaling `3,000` training, `300` validation and `300` test mixtures (Figures 2.1 and 2.2). Mixture recordings are 16 kHz mono WAV files of uniform `8.000 s` duration (`8.0 hours` total across all mixtures) and are resampled to `8 kHz` for compatibility with the pretrained USEF-TFGridNet model. The dataset contains `13` unique speaker identities (`Speaker_4_1`–`Speaker_4_4` for two- and four-speaker sets; `Speaker1`–`Speaker9` for nine-speaker sets).
@@ -104,7 +111,7 @@ The training data pipeline (`dataset.py`, seed `42`) applies:
 - `2` pooled enrollment utterances per target speaker (`--num-enroll-samples 2`).
 - Energy-based Voice Activity Detection (VAD) on enrollment audio (`30 ms` frame length, `10 ms` hop length, `-30 dB` relative energy threshold, `200 ms` minimum active speech).
 
-**Mixture and Target Scaling Note:** Inspection of `SANADA/Code/MIX_GENERATOR.ipynb` confirms that mixtures were generated using `pydub.AudioSegment.overlay(next_clip - 3.0)`: source slot `0` (`s_idx == 0`) has linear gain `1.0` (`0 dB`), whereas subsequent slots (`s_idx >= 1`) have linear gain $10^{-3/20} \approx 0.70795$ (`-3.0 dB`). In the original `dataset.py`, the interference residual was formed as $i(t) = x(t) - s_{\text{unscaled}}(t)$, which subtracts unscaled target speech from a `-3 dB` scaled target in slots `s_idx >= 1` and thus leaves a residual target component in $i(t)$. In `dataset_fixed.py` (used by `pilot_arm_b`), this is corrected via $i(t) = x(t) - g_s \, s_{\text{unscaled}}(t)$ with $g_s = 1.0$ for `s_idx == 0` and $g_s = 10^{-3/20}$ for `s_idx >= 1` (noting that `pydub` integer mixing may still introduce minor quantization/clipping when peaks exceed full scale).
+**Mixture and Target Scaling Note:** Inspection of `SANADA/Code/MIX_GENERATOR.ipynb` confirms that mixtures were generated using `pydub.AudioSegment.overlay(next_clip - 3.0)`: source slot `0` (`s_idx == 0`) has linear gain `1.0` (`0 dB`), whereas subsequent slots (`s_idx >= 1`) have linear gain `10^(-3/20) ≈ 0.70795` (`-3.0 dB`). In the original `dataset.py`, the interference residual was formed as `i(t) = x(t) - s_unscaled(t)`, which subtracts unscaled target speech from a `-3 dB` scaled target in slots `s_idx >= 1` and thus leaves a residual target component in `i(t)`. In `dataset_fixed.py` (used by `pilot_arm_b`), this is corrected via `i(t) = x(t) - g_s · s_unscaled(t)` with `g_s = 1.0` for `s_idx == 0` and `g_s = 10^(-3/20)` for `s_idx >= 1` (noting that `pydub` integer mixing may still introduce minor quantization/clipping when peaks exceed full scale).
 
 ### 3.3 Model Architecture
 The adapted model uses the `Tar_Model` (USEF-TFGridNet) architecture (`15,641,885` trainable parameters), as illustrated in Figure 3.1. Mixture and VAD-processed reference signals pass through `CleanSTFT` (`n_fft=128`, `hop_length=64`, `win_length=128`, `65` frequency bins) and Conv2D encoders (`emb_dim=128`), followed by `TF_gridnet_attentionblock` cross-attention (`n_head=4`, `approx_qk_dim=512`, `PReLU`), `6` TF-GridNet blocks (`hidden_channels=256`, `emb_dim=128`), a Deconv2D decoder, and `CleaniSTFT`.
@@ -127,30 +134,44 @@ The pretrained WSJ0-2mix checkpoint (`usef_tfgridnet_wsj02mix.pth.tar`) is adapt
 | 9 speakers (`Org_Mix_9_Sounds`) | `9,000` | `60.0%` |
 | **Total** | **`15,000`** | **`100.0%`** |
 
-Stage C (`best_stage_c_sanada.pt`, SHA-256 `C184FE04C7C1FEC9C5B1FA00D405365AEEEABFA253EE9B926874E6D000F2A7D6`) is selected for production inference because its training set spans all three speaker configurations.
+Stage C (`best_stage_c_sanada.pt`, SHA-256 `C184FE04C7C1FEC9C5B1FA00D405365AEEEABFA253EE9B926874E6D000F2A7D6`) is selected for inference in the local web application because its training set spans all three speaker configurations.
 
 ### 3.5 Training Objective and Optimization
 All three main stages optimize `CompositeTSELoss`:
-$$\mathcal{L}_{\text{total}} = -1.0 \cdot \text{SI-SDR}(\hat{s}, s) + 0.5 \cdot \mathcal{L}_{\text{MR-STFT}}(\hat{s}, s) + 0.1 \cdot \mathcal{L}_{\text{leakage}}(\hat{s}, i)$$
-The leakage loss penalizes normalized cross-correlation between the estimated output and the training-time interference residual $i(t) = x(t) - s_{\text{unscaled}}(t)$. Because the original residual construction does not account for target-source gain in all source slots, this training-time residual may contain a component of the target speech and should not be interpreted as perfectly isolated interference.
+
+```text
+L_total = -1.0 * SI-SDR(s_hat, s) + 0.5 * L_MR-STFT(s_hat, s) + 0.1 * L_leakage(s_hat, i)
+```
+
+The leakage loss penalizes normalized cross-correlation between the estimated output and the training-time interference residual `i(t) = x(t) - s_unscaled(t)`. Because the original residual construction does not account for target-source gain in all source slots, this training-time residual may contain a component of the target speech and should not be interpreted as perfectly isolated interference.
 
 Optimization uses **`torch.optim.Adam`** (verified via `decoupled_weight_decay=False` in `best_stage_c_sanada.pt` `optimizer_state_dict`, not `AdamW`) with `weight_decay=1e-5`, `betas=(0.9, 0.999)`, `ReduceLROnPlateau(mode="min", factor=0.5, patience=1)`, and gradient norm clipping `clip_grad_norm_(model.parameters(), max_norm=5.0)`.
 
 ### 3.6 Evaluation Protocols
 All held-out evaluations cover `300` test mixtures yielding `1,500` target extraction cases (`200` two-speaker, `400` four-speaker, `900` nine-speaker). Two distinct evaluation protocols are reported separately:
-1. **Protocol 1 (`evaluate.py`, earlier baseline comparison):** Compares the pretrained WSJ0-2mix baseline against Stage C using SI-SNRi across all `1,500` test extractions. In `evaluate.py` (`find_reference_file`), enrollment utterances are guaranteed to belong to the target speaker and exclude the target source clip inside the mixture, searching `Multichannel4SpeakersTrim` (`test` $\to$ `val` $\to$ `train`) then `Multichannel9SpeakersTrim` (`test` $\to$ `val` $\to$ `train`) and selecting the first sorted non-target `.wav` file. Because SANADA's two-speaker mixtures are constructed from the four-speaker pool (`Speaker_4_1`–`Speaker_4_4`), two-speaker references are drawn from `Multichannel4SpeakersTrim`. Verification against the test manifests confirms that `1,500 / 1,500` (`100%`) of enrollment references (`200` two-speaker and `400` four-speaker from `Multichannel4SpeakersTrim/test`; `900` nine-speaker from `Multichannel9SpeakersTrim/test`) came from the `test` split (`0` from `val` or `train`). Accordingly, both protocols constitute a **target-clip-held-out, closed-speaker evaluation** rather than a speaker-disjoint evaluation.
-2. **Protocol 2 (`evaluate_ab_study.py --use-vad --device cpu`, three-model evaluation):** Evaluates `stage_c` alongside two 1-epoch Stage C continuation pilots (`1,500` training samples, `batch_size=1`, `accum_steps=2`, `lr=2e-5`, `seed=42`, initialized from `best_stage_c_sanada.pt`), comprising `4,500` model-case evaluations across `1,500` shared held-out target-extraction cases (`1,500` evaluations per model, `0` failures) using identical VAD conditioning (`use_vad=True`) and `find_heldout_reference` (`test` $\to$ `val`, likewise resolving `1,500 / 1,500` from `test` and excluding the target source clip).
+1. **Protocol 1 (`evaluate.py`, earlier baseline comparison):** Compares the pretrained WSJ0-2mix baseline against Stage C using SI-SNRi across all `1,500` test extractions. In `evaluate.py` (`find_reference_file`), enrollment utterances are guaranteed to belong to the target speaker and exclude the target source clip inside the mixture, searching `Multichannel4SpeakersTrim` (`test` -> `val` -> `train`) then `Multichannel9SpeakersTrim` (`test` -> `val` -> `train`) and selecting the first sorted non-target `.wav` file. Because SANADA's two-speaker mixtures are constructed from the four-speaker pool (`Speaker_4_1`–`Speaker_4_4`), two-speaker references are drawn from `Multichannel4SpeakersTrim`. Verification against the test manifests confirms that `1,500 / 1,500` (`100%`) of enrollment references (`200` two-speaker and `400` four-speaker from `Multichannel4SpeakersTrim/test`; `900` nine-speaker from `Multichannel9SpeakersTrim/test`) came from the `test` split (`0` from `val` or `train`). Accordingly, both protocols constitute a **target-clip-held-out, closed-speaker evaluation** rather than a speaker-disjoint evaluation.
+2. **Protocol 2 (`evaluate_ab_study.py --use-vad --device cpu`, three-model evaluation):** Evaluates `stage_c` alongside two 1-epoch Stage C continuation pilots (`1,500` training samples, `batch_size=1`, `accum_steps=2`, `lr=2e-5`, `seed=42`, initialized from `best_stage_c_sanada.pt`), comprising `4,500` model-case evaluations across `1,500` shared held-out target-extraction cases (`1,500` evaluations per model, `0` failures) using identical VAD conditioning (`use_vad=True`) and `find_heldout_reference` (`test` -> `val`, likewise resolving `1,500 / 1,500` from `test` and excluding the target source clip).
    - **`pilot_arm_a` (`dataset_orig.py`):** Continues Stage C with the original unscaled interference construction (`interferer_chunk = mix_chunk - target_chunk`).
    - **`pilot_arm_b` (`dataset_fixed.py`):** Continues Stage C with the corrected interference-gain construction (`target_mix_gain = 1.0 if s_idx == 0 else 10**(-3/20)`).
    This comparison is designed to investigate the effect of the interference-residual correction during short continuation training. Since each arm was evaluated using a single run and random seed, the results should be interpreted as preliminary rather than definitive causal evidence, and do not constitute an architectural ablation of the USEF-TFGridNet backbone.
 
-**Evaluation Metric Definitions:** Let $\hat{s}$ denote the estimated target waveform, $m$ the mixture, $s_t$ the clean target, $s_i$ the true composite interference (evaluated at `16 kHz` in `evaluate_ab_study.py`), and $\epsilon$ a small numerical stabilizer (`1e-8` in `losses.py`; `1e-12` in `compute_projection_metrics`):
-- **SI-SNR and SI-SNRi:** Zero-mean waveforms $\tilde{s}_t = s_t - \bar{s}_t$ and $\tilde{y} = \hat{s} - \bar{\hat{s}}$, target projection $s_{\text{proj}} = \frac{\langle \tilde{y}, \tilde{s}_t \rangle}{\|\tilde{s}_t\|_2^2 + \epsilon}\tilde{s}_t$, $\text{SI-SNR}(\hat{s}, s_t) = 10 \log_{10} \frac{\|s_{\text{proj}}\|_2^2}{\|\tilde{y} - s_{\text{proj}}\|_2^2 + \epsilon}$, and $\text{SI-SNRi} = \text{SI-SNR}(\hat{s}, s_t) - \text{SI-SNR}(m, s_t)$.
+**Evaluation Metric Definitions:** Let `s_hat` denote the estimated target waveform, `m` the mixture, `s_t` the clean target, and `s_i` the true composite interference (evaluated at `16 kHz` in `evaluate_ab_study.py`). The numerical stabilizer `ε` is `1e-8` in the training/loss implementation (`losses.py`) and `1e-12` in the evaluation projection metrics (`compute_projection_metrics`):
+- **SI-SNR and SI-SNRi:** Given zero-mean signals `s_t_zm = s_t - mean(s_t)` and `y_zm = s_hat - mean(s_hat)`, target projection `s_proj = (⟨y_zm, s_t_zm⟩ / (‖s_t_zm‖₂² + ε)) · s_t_zm`:
+  ```text
+  SI-SNR(s_hat, s_t) = 10 * log10( ‖s_proj‖₂² / (‖y_zm - s_proj‖₂² + ε) )
+  SI-SNRi = SI-SNR(s_hat, s_t) - SI-SNR(m, s_t)
+  ```
 - **SI-SDR:** Same projection ratio computed without mean subtraction (`zero_mean=False` in `losses.py`).
-- **Mean Squared-Cosine Interferer Leakage:** Normalized squared inner product between $\hat{s}$ and $s_i$:
-  $$\operatorname{Leak}_{\cos^2}(\hat{s}, s_i) = \frac{|\langle \hat{s}, s_i \rangle|^2}{\|\hat{s}\|_2^2 \, \|s_i\|_2^2 + \epsilon} \in [0, 1]$$
-- **Interferer Suppression (dB):** Least-squares projection of $m$ and $\hat{s}$ onto basis $[s_t, s_i]$ yielding mixture interference coefficient $b_{\mathrm{mix},1}$ and output interference coefficient $b_{\mathrm{out},1}$, with:
-  $$\operatorname{Supp}_{\mathrm{dB}} = 10 \log_{10} \left( \frac{b_{\mathrm{mix},1}^2 + \epsilon}{b_{\mathrm{out},1}^2 + \epsilon} \right)$$
+- **Mean Squared-Cosine Interferer Leakage:**
+  ```text
+  Leak_cos2(s_hat, s_i) = |⟨s_hat, s_i⟩|² / (‖s_hat‖₂² · ‖s_i‖₂² + ε)   ∈ [0, 1]
+  ```
+  (with training stabilizer `ε = 1e-8` in `interferer_leakage_loss`).
+- **Interferer Suppression (dB):** Least-squares projection of `m` and `s_hat` onto basis `[s_t, s_i]` yielding mixture interference coefficient `b_mix,1` and extracted-output interference coefficient `b_out,1`:
+  ```text
+  Supp_dB = 10 * log10( (b_mix,1² + ε) / (b_out,1² + ε) )
+  ```
+  (with evaluation stabilizer `ε = 1e-12`).
 
 Because Protocol 1 and Protocol 2 differ in evaluation script, conditioning flags and compared checkpoints, their results are reported in separate tables and are not merged.
 
@@ -162,14 +183,14 @@ Because Protocol 1 and Protocol 2 differ in evaluation script, conditioning flag
 Executed Colab training logs (`SANADA_TSE_Training.ipynb`, Cell 2 `nvidia-smi` output) confirm an **`NVIDIA L4` GPU (`23.66 GB` VRAM, CUDA `13.0`, Driver `580.82.07`)** as the training accelerator for Stages A–C. Local application inference and the three-model CPU evaluation ran on a Windows 10 Pro workstation (`Intel Core i7-10850H`, `31.72 GB` RAM, `Python 3.14.2`, `torch 2.13.0+cpu`, CPU execution). Training and local inference hardware are separate and should not be compared directly.
 
 ### 4.2 Software Frameworks
-`Python 3.14.2`, `PyTorch 2.13.0+cpu`, `torchaudio 2.11.0+cpu`, `NumPy 2.4.3`, `SciPy 1.17.1`, `soundfile 0.14.0`, `FastAPI 0.135.3`, `Uvicorn 0.44.0`, `React ^19.3.1`, `Vite ^8.3.5`, and `Tailwind CSS ^4.3.3` (from `frontend-user/package.json`).
+Verified local Python runtime packages: `Python 3.14.2`, `PyTorch 2.13.0+cpu`, `torchaudio 2.11.0+cpu`, `NumPy 2.4.3`, `SciPy 1.17.1`, `soundfile 0.14.0`, `FastAPI 0.135.3`, and `Uvicorn 0.44.0`. Declared frontend package dependency ranges in `frontend-user/package.json` (not independently checked against `node_modules` lockfile): `React ^19.3.1`, `Vite ^8.3.5`, and `Tailwind CSS ^4.3.3`.
 
 ### 4.3 Training Configuration
 Executed hyperparameter settings from `SANADA_TSE_Training.ipynb` (Cells 15, 19, 21) and `train.py`:
 
 | Parameter | Stage A | Stage B | Stage C |
 | :--- | :---: | :---: | :---: |
-| Mixture configuration | `Org_Mix_2_Sounds` | `Org_Mix_4_Sounds` | `curriculum` (`ConcatDataset`: `13.3% / 26.7% / 60.0%`) |
+| Mixture configuration | `Org_Mix_2_Sounds` | `Org_Mix_4_Sounds` | `mix_type="curriculum"` (`ConcatDataset`: `13.3% / 26.7% / 60.0%`) |
 | Learning rate | `5e-5` | `3e-5` | `2e-5` |
 | Completed epochs | `10` | `5` | `3` (of 5 planned) |
 | Physical batch size | `4` | `4` | `4` |
@@ -200,7 +221,7 @@ Best recorded validation SI-SNRi values from `training_log.json`: Stage A (`17.4
 | **Overall Mean** | **`1,500`** | **`1.71 dB`** | **`11.68 dB`** | **`+9.97 dB`** |
 
 ### 5.3 Protocol 2: Three-Model Evaluation with Energy VAD (`4,500` Model-Case Evaluations Across `1,500` Shared Cases, `0` Failures)
-Under `evaluate_ab_study.py --use-vad --device cpu` (`eval_results.json`, verified against `eval_per_sample.jsonl`):
+Under `evaluate_ab_study.py --use-vad --device cpu` (`eval_results.json`, verified against the frozen `eval_per_sample.jsonl` and its tabular export `eval_per_sample.csv`):
 
 | Model | Category | Count | Mean SI-SNRi (dB) | Mean Output SI-SNR (dB) | Mean Squared-Cosine Leakage | Mean Interf. Suppression (dB) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -218,7 +239,7 @@ Under `evaluate_ab_study.py --use-vad --device cpu` (`eval_results.json`, verifi
 | **`pilot_arm_b`** | **ALL** | **1,500** | **`9.340`** | **`-1.896`** | **`0.077236`** | **`27.978`** |
 
 ### 5.4 Statistical Considerations
-Because multiple target extraction cases originate from each mixture file, target-level rows within a mixture are not independent observations. Results are therefore reported as descriptive means; formal confidence intervals require mixture-clustered bootstrap resampling from the frozen `eval_per_sample.csv`.
+Because multiple target extraction cases originate from each mixture file, target-level rows within a mixture are not independent observations. Results are therefore reported as descriptive means; formal confidence intervals require mixture-clustered bootstrap resampling from the frozen `eval_per_sample.jsonl` / `eval_per_sample.csv` records.
 
 ---
 
@@ -266,7 +287,7 @@ Verified FastAPI endpoints in `backend/app.py`:
 ### 8.1 Limitations
 1. **Speaker overlap across partitions:** All `13` speakers appear across train, validation and test splits (closed-speaker evaluation).
 2. **Dataset scale:** `3,600` mixtures and `13` unique speakers limit demographic and acoustic diversity.
-3. **Interference residual scaling inconsistency:** In `dataset.py`, $i(t) = x(t) - s_{\text{unscaled}}(t)$ subtracts unscaled target speech from the mixture-scaled target, meaning $\mathcal{L}_{\text{leakage}}$ includes a residual target-speech component.
+3. **Interference residual scaling inconsistency:** In `dataset.py`, `i(t) = x(t) - s_unscaled(t)` subtracts unscaled target speech from the mixture-scaled target, meaning `L_leakage` can include a residual target-speech component for targets in source slots mixed at `-3 dB` (`s_idx >= 1`), rather than occurring in slot `0` (`gain = 1.0`).
 4. **Protocol differences across evaluations:** Protocol 1 (`11.68 dB`) and Protocol 2 (`11.043 dB`) differ in evaluation script and VAD conditioning and must be interpreted separately.
 5. **Incomplete Stage C schedule and single seed:** Stage C stopped at 3 of 5 planned epochs on a single random seed (`42`).
 6. **Perceptual metrics and deployment scope:** Perceptual metrics (PESQ, STOI) and public multi-user load testing are not yet included.
