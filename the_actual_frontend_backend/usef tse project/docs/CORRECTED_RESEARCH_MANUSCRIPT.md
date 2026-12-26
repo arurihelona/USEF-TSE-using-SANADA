@@ -54,7 +54,7 @@ Pretrained TSE models evaluated on two-speaker benchmarks (such as WSJ0-2mix) do
 - **Pretrained model adaptation:** Empirical adaptation of a speaker-embedding-free USEF-TFGridNet model to the SANADA multi-speaker dataset.
 - **Progressive fine-tuning:** Implementation and analysis of a three-stage training pipeline (Stages A, B and C), including documentation of actual mixed-speaker `ConcatDataset` proportions.
 - **Multi-protocol evaluation:** Quantitative evaluation across 1,500 held-out target extraction cases under both the baseline-comparison protocol and a 4,500-record three-model evaluation with interferer-leakage analysis.
-- **Application integration:** Deployment of the Stage C checkpoint in a local React, FastAPI and PyTorch web application.
+- **Application integration:** Integration of the Stage C checkpoint into a local web application using React, FastAPI and PyTorch for interactive target speech extraction.
 
 The study focuses on model adaptation, experimental verification and system integration rather than proposing a new neural network architecture.
 
@@ -88,7 +88,7 @@ While USEF-TFGridNet is effective on standard two-speaker benchmarks, its adapta
 Given an observed multi-speaker mixture waveform `x(t)` containing `N` simultaneous speakers:
 
 ```text
-x(t) = ∑_{i=1}^{N} g_i · s_i(t)
+x(t) = ∑_{i=1}^{N} g_i s_i(t)
 ```
 
 where `s_i(t)` is the speech signal of speaker `i` and `g_i` is the linear gain applied to source slot `i` during mixture generation (noting that stored waveforms may also reflect finite-precision mixing, quantization and clipping), and an enrollment reference waveform `r(t)` belonging to the desired speaker, the USEF-TFGridNet model `f_θ` estimates the desired source from the gain-adjusted mixture and its enrollment reference:
@@ -164,14 +164,14 @@ All held-out evaluations cover `300` test mixtures yielding `1,500` target extra
 - **SI-SDR:** Same projection ratio computed without mean subtraction (`zero_mean=False` in `losses.py`).
 - **Mean Squared-Cosine Interferer Leakage:**
   ```text
-  Leak_cos2(s_hat, s_i) = |⟨s_hat, s_i⟩|² / (‖s_hat‖₂² · ‖s_i‖₂² + ε)   ∈ [0, 1]
+  Leak_cos2(s_hat, s_i) = |⟨s_hat, s_i⟩|² / (‖s_hat‖₂² * ‖s_i‖₂² + ε)   ∈ [0, 1]
   ```
-  (with training stabilizer `ε = 1e-8` in `interferer_leakage_loss`).
+  (computed via `interferer_leakage_loss` with `ε = 1e-8` in both training and evaluation; `compute_projection_metrics` uses `ε = 1e-12` for projection-based metrics below).
 - **Interferer Suppression (dB):** Least-squares projection of `m` and `s_hat` onto basis `[s_t, s_i]` yielding mixture interference coefficient `b_mix,1` and extracted-output interference coefficient `b_out,1`:
   ```text
   Supp_dB = 10 * log10( (b_mix,1² + ε) / (b_out,1² + ε) )
   ```
-  (with evaluation stabilizer `ε = 1e-12`).
+  (with evaluation stabilizer `ε = 1e-12` in `compute_projection_metrics`).
 
 Because Protocol 1 and Protocol 2 differ in evaluation script, conditioning flags and compared checkpoints, their results are reported in separate tables and are not merged.
 
@@ -190,7 +190,7 @@ Executed hyperparameter settings from `SANADA_TSE_Training.ipynb` (Cells 15, 19,
 
 | Parameter | Stage A | Stage B | Stage C |
 | :--- | :---: | :---: | :---: |
-| Mixture configuration | `Org_Mix_2_Sounds` | `Org_Mix_4_Sounds` | `mix_type="curriculum"` (`ConcatDataset`: `13.3% / 26.7% / 60.0%`) |
+| Mixture configuration | `Org_Mix_2_Sounds` | `Org_Mix_4_Sounds` | Mixed-speaker `ConcatDataset` training (`13.3% / 26.7% / 60.0%`; implemented using `mix_type="curriculum"`) |
 | Learning rate | `5e-5` | `3e-5` | `2e-5` |
 | Completed epochs | `10` | `5` | `3` (of 5 planned) |
 | Physical batch size | `4` | `4` | `4` |
@@ -285,19 +285,19 @@ Verified FastAPI endpoints in `backend/app.py`:
 ## 8. LIMITATIONS AND FUTURE WORK
 
 ### 8.1 Limitations
-1. **Speaker overlap across partitions:** All `13` speakers appear across train, validation and test splits (closed-speaker evaluation).
-2. **Dataset scale:** `3,600` mixtures and `13` unique speakers limit demographic and acoustic diversity.
-3. **Interference residual scaling inconsistency:** In `dataset.py`, `i(t) = x(t) - s_unscaled(t)` subtracts unscaled target speech from the mixture-scaled target, meaning `L_leakage` can include a residual target-speech component for targets in source slots mixed at `-3 dB` (`s_idx >= 1`), rather than occurring in slot `0` (`gain = 1.0`).
-4. **Protocol differences across evaluations:** Protocol 1 (`11.68 dB`) and Protocol 2 (`11.043 dB`) differ in evaluation script and VAD conditioning and must be interpreted separately.
-5. **Incomplete Stage C schedule and single seed:** Stage C stopped at 3 of 5 planned epochs on a single random seed (`42`).
-6. **Perceptual metrics and deployment scope:** Perceptual metrics (PESQ, STOI) and public multi-user load testing are not yet included.
+- **Speaker overlap across partitions:** All `13` speakers appear across train, validation and test splits (closed-speaker evaluation).
+- **Dataset scale:** `3,600` mixtures and `13` unique speakers limit demographic and acoustic diversity.
+- **Interference residual scaling inconsistency:** In `dataset.py`, the training-time residual can include a target-speech component when the target belongs to a `-3 dB` source slot (`s_idx >= 1`).
+- **Protocol differences across evaluations:** Protocol 1 (`11.68 dB`) and Protocol 2 (`11.043 dB`) differ in evaluation script and VAD conditioning and must be interpreted separately.
+- **Incomplete Stage C schedule and single seed:** Stage C stopped at 3 of 5 planned epochs on a single random seed (`42`).
+- **Perceptual metrics and deployment scope:** Perceptual metrics (PESQ, STOI) and public multi-user load testing are not yet included.
 
 ### 8.2 Future Work
-1. Speaker-disjoint train/test partitioning for unseen-speaker generalization.
-2. Corrected interferer scaling in leakage loss and completion of full Stage C/D convergence schedules.
-3. Controlled ablations isolating VAD, enrollment count and loss weights across multiple random seeds.
-4. Addition of PESQ/STOI perceptual metrics and mixture-clustered bootstrap confidence intervals.
-5. Cross-dataset evaluation and GPU-accelerated deployment benchmarking.
+- Speaker-disjoint train/test partitioning for unseen-speaker generalization.
+- Corrected interferer scaling in leakage loss and completion of full Stage C/D convergence schedules.
+- Controlled ablations isolating VAD, enrollment count and loss weights across multiple random seeds.
+- Addition of PESQ/STOI perceptual metrics and mixture-clustered bootstrap confidence intervals.
+- Cross-dataset evaluation and GPU-accelerated deployment benchmarking.
 
 ---
 
