@@ -4,7 +4,7 @@
 
 Target speaker extraction (TSE) aims to isolate the speech of a desired speaker from an audio mixture containing multiple overlapping speakers. This task becomes increasingly challenging as the number of simultaneous speakers increases, particularly in complex acoustic environments. This study investigates the adaptation of a pretrained Universal Speaker Embedding-Free Target Speaker Extraction (USEF-TSE) framework using a TF-GridNet-based architecture for multi-speaker speech extraction.
 
-The proposed implementation adapts a pretrained USEF-TFGridNet model (`15,641,885` trainable parameters) via progressive fine-tuning on the SANADA dataset. The dataset comprises `3,600` speech-mixture recordings distributed evenly across two-, four- and nine-speaker configurations (`1,200` mixtures each), partitioned into `3,000` training, `300` validation and `300` test mixtures (`1,500` held-out target extraction cases). A three-stage fine-tuning strategy is employed on an NVIDIA L4 GPU, progressing from two-speaker training (Stage A) to four-speaker training (Stage B) and finally to a multi-speaker `ConcatDataset` curriculum (Stage C) containing `15,000` training pairs (`13.3%` two-speaker, `26.7%` four-speaker and `60.0%` nine-speaker).
+The proposed implementation adapts a pretrained USEF-TFGridNet model (`15,641,885` trainable parameters) via progressive fine-tuning on the SANADA dataset. The dataset comprises `3,600` speech-mixture recordings distributed evenly across two-, four- and nine-speaker configurations (`1,200` mixtures each), partitioned into `3,000` training, `300` validation and `300` test mixtures (`1,500` held-out target extraction cases). A three-stage fine-tuning strategy is employed on an NVIDIA L4 GPU, progressing from two-speaker training (Stage A) to four-speaker training (Stage B) and finally to mixed-speaker `ConcatDataset` training (Stage C) containing `15,000` training pairs (`13.3%` two-speaker, `26.7%` four-speaker and `60.0%` nine-speaker).
 
 Two held-out evaluation protocols are reported separately. Under the earlier 1,500-case baseline-comparison evaluation, Stage C achieved a mean Scale-Invariant Signal-to-Noise Ratio improvement (SI-SNRi) of `11.68 dB`, compared with `1.71 dB` for the pretrained baseline (`+9.97 dB` difference). Under the subsequent three-model CPU evaluation with energy-based VAD (`use_vad=True`)—comprising `4,500` model-case evaluations across `1,500` shared held-out target-extraction cases (`1,500` evaluations per model)—Stage C achieved `11.043 dB` overall mean SI-SNRi (`13.996 dB`, `14.749 dB` and `8.739 dB` for two-, four- and nine-speaker mixtures, respectively), compared with `9.697 dB` and `9.340 dB` for two single-epoch continuation pilots (`pilot_arm_a` and `pilot_arm_b`), while the pilot models exhibited lower overall mean squared-cosine interferer leakage (`0.086157` and `0.077236` vs. `0.116652` for Stage C).
 
@@ -45,7 +45,7 @@ Pretrained TSE models evaluated on two-speaker benchmarks (such as WSJ0-2mix) do
 
 ### 1.4 Research Objectives
 1. To adapt a pretrained USEF-TFGridNet model for target speaker extraction using the SANADA dataset.
-2. To investigate progressive fine-tuning across two-speaker, four-speaker and mixed-speaker curriculum training.
+2. To investigate progressive fine-tuning across two-speaker, four-speaker and mixed-speaker `ConcatDataset` training.
 3. To evaluate the adapted model across two-, four- and nine-speaker mixtures using SI-SNRi and interferer-leakage metrics.
 4. To compare the Stage C model against both the pretrained baseline and controlled single-epoch continuation pilots under their respective recorded protocols.
 5. To integrate the trained Stage C checkpoint into a local web application for interactive target speech extraction.
@@ -87,11 +87,11 @@ While USEF-TFGridNet is effective on standard two-speaker benchmarks, its adapta
 ### 3.1 Problem Formulation
 Given an observed multi-speaker mixture waveform $x(t)$ containing $N$ simultaneous speakers:
 $$x(t) = \sum_{i=1}^{N} g_i s_i(t)$$
-where $s_i(t)$ is the speech signal of speaker $i$ and $g_i$ is the linear gain applied to source slot $i$ during mixture generation, and an enrollment reference waveform $r(t)$ belonging to the desired speaker, the USEF-TFGridNet model $f_\theta$ estimates the desired source from the gain-adjusted mixture and its enrollment reference:
+where $s_i(t)$ is the speech signal of speaker $i$ and $g_i$ is the linear gain applied to source slot $i$ during mixture generation (noting that stored waveforms may also reflect finite-precision mixing, quantization and clipping), and an enrollment reference waveform $r(t)$ belonging to the desired speaker, the USEF-TFGridNet model $f_\theta$ estimates the desired source from the gain-adjusted mixture and its enrollment reference:
 $$\hat{s}(t) = f_\theta(x(t), r(t))$$
 
 ### 3.2 Dataset Description and Preparation
-The system is fine-tuned and evaluated on the SANADA multi-speaker speech dataset, which contains `3,600` mixture recordings (`1,200` each for two-, four- and nine-speaker configurations). Each configuration is partitioned into `1,000` training, `100` validation and `100` test mixtures, totaling `3,000` training, `300` validation and `300` test mixtures (Figures 2.1 and 2.2). Source recordings are 16 kHz mono WAV files of uniform `8.000 s` duration (`8.0 hours` total across all mixtures) and are resampled to `8 kHz` for compatibility with the pretrained USEF-TFGridNet model. The dataset contains `13` unique speaker identities (`Speaker_4_1`–`Speaker_4_4` for two- and four-speaker sets; `Speaker1`–`Speaker9` for nine-speaker sets).
+The system is fine-tuned and evaluated on the SANADA multi-speaker speech dataset, which contains `3,600` mixture recordings (`1,200` each for two-, four- and nine-speaker configurations). Each configuration is partitioned into `1,000` training, `100` validation and `100` test mixtures, totaling `3,000` training, `300` validation and `300` test mixtures (Figures 2.1 and 2.2). Mixture recordings are 16 kHz mono WAV files of uniform `8.000 s` duration (`8.0 hours` total across all mixtures) and are resampled to `8 kHz` for compatibility with the pretrained USEF-TFGridNet model. The dataset contains `13` unique speaker identities (`Speaker_4_1`–`Speaker_4_4` for two- and four-speaker sets; `Speaker1`–`Speaker9` for nine-speaker sets).
 
 > **[Insert Figure 2.1 here]** (`docs/figures/figure_2_1_distribution.png`)  
 > *Figure 2.1: Distribution of SANADA mixture recordings across speaker configurations and train/validation/test splits (`3,600` mixtures total).*
@@ -107,7 +107,7 @@ The training data pipeline (`dataset.py`, seed `42`) applies:
 **Mixture and Target Scaling Note:** Inspection of `SANADA/Code/MIX_GENERATOR.ipynb` confirms that mixtures were generated using `pydub.AudioSegment.overlay(next_clip - 3.0)`: source slot `0` (`s_idx == 0`) has linear gain `1.0` (`0 dB`), whereas subsequent slots (`s_idx >= 1`) have linear gain $10^{-3/20} \approx 0.70795$ (`-3.0 dB`). In the original `dataset.py`, the interference residual was formed as $i(t) = x(t) - s_{\text{unscaled}}(t)$, which subtracts unscaled target speech from a `-3 dB` scaled target in slots `s_idx >= 1` and thus leaves a residual target component in $i(t)$. In `dataset_fixed.py` (used by `pilot_arm_b`), this is corrected via $i(t) = x(t) - g_s \, s_{\text{unscaled}}(t)$ with $g_s = 1.0$ for `s_idx == 0` and $g_s = 10^{-3/20}$ for `s_idx >= 1` (noting that `pydub` integer mixing may still introduce minor quantization/clipping when peaks exceed full scale).
 
 ### 3.3 Model Architecture
-The model uses the `Tar_Model` (USEF-TFGridNet) architecture (`15,641,885` parameters, all trainable), as illustrated in Figure 3.1. Mixture and VAD-processed reference signals pass through `CleanSTFT` (`n_fft=128`, `hop_length=64`, `win_length=128`, `65` frequency bins) and Conv2D encoders (`emb_dim=128`), followed by `TF_gridnet_attentionblock` cross-attention (`n_head=4`, `approx_qk_dim=512`, `PReLU`), `6` TF-GridNet blocks (`hidden_channels=256`, `emb_dim=128`), a Deconv2D decoder, and `CleaniSTFT`.
+The adapted model uses the `Tar_Model` (USEF-TFGridNet) architecture (`15,641,885` trainable parameters), as illustrated in Figure 3.1. Mixture and VAD-processed reference signals pass through `CleanSTFT` (`n_fft=128`, `hop_length=64`, `win_length=128`, `65` frequency bins) and Conv2D encoders (`emb_dim=128`), followed by `TF_gridnet_attentionblock` cross-attention (`n_head=4`, `approx_qk_dim=512`, `PReLU`), `6` TF-GridNet blocks (`hidden_channels=256`, `emb_dim=128`), a Deconv2D decoder, and `CleaniSTFT`.
 
 > **[Insert Figure 3.1 here]** (`docs/figures/figure_3_1_architecture.png`)  
 > *Figure 3.1: Overall USEF-TFGridNet (`Tar_Model`) processing architecture (`15,641,885` trainable parameters).*
@@ -116,9 +116,9 @@ The model uses the `Tar_Model` (USEF-TFGridNet) architecture (`15,641,885` param
 The pretrained WSJ0-2mix checkpoint (`usef_tfgridnet_wsj02mix.pth.tar`) is adapted through three sequential stages:
 - **Stage A (Two-speaker fine-tuning):** `Org_Mix_2_Sounds` (`2,000` training pairs), `lr = 5e-5`, `10` completed epochs, best validation SI-SNRi = `17.49 dB`.
 - **Stage B (Four-speaker fine-tuning):** Initialized from Stage A best checkpoint; `Org_Mix_4_Sounds` (`4,000` training pairs), `lr = 3e-5`, `5` completed epochs, best validation SI-SNRi = `14.15 dB`.
-- **Stage C (Multi-speaker curriculum fine-tuning):** Initialized from Stage B best checkpoint; `lr = 2e-5`, planned for `5` epochs, with `3` completed epochs in the executed run. Checkpoints were selected by minimum validation composite loss (`val_loss` in `train.py`, without using the test set); Epoch 3 achieved the lowest `val_loss` (`0.1902`, corresponding to validation SI-SNRi `12.56 dB`).
+- **Stage C (Mixed-speaker fine-tuning):** Initialized from Stage B best checkpoint; `lr = 2e-5`, planned for `5` epochs, with `3` completed epochs in the executed run. Checkpoints were selected by minimum validation composite loss (`val_loss` in `train.py`, without using the test set); Epoch 3 achieved the lowest `val_loss` (`0.1902`, corresponding to validation SI-SNRi `12.56 dB`).
 
-**Actual Stage C Sample Distribution:** Although `CURRICULUM_RATIOS` in `dataset.py` declared `50% / 30% / 20%` ratios, the executed `build_dataset(..., mix_type="curriculum")` instantiated `torch.utils.data.ConcatDataset([ds2, ds4, ds9])`, yielding the actual training distribution below:
+**Actual Stage C Sample Distribution:** Although `CURRICULUM_RATIOS` in `dataset.py` declared `50% / 30% / 20%` ratios, the executed `build_dataset(..., mix_type="curriculum")` instantiated `torch.utils.data.ConcatDataset([ds2, ds4, ds9])` with fixed proportions, yielding the actual mixed-speaker training distribution below:
 
 | Configuration | Training Extractions | Actual Proportion |
 | :--- | :---: | :---: |
@@ -132,7 +132,7 @@ Stage C (`best_stage_c_sanada.pt`, SHA-256 `C184FE04C7C1FEC9C5B1FA00D405365AEEEA
 ### 3.5 Training Objective and Optimization
 All three main stages optimize `CompositeTSELoss`:
 $$\mathcal{L}_{\text{total}} = -1.0 \cdot \text{SI-SDR}(\hat{s}, s) + 0.5 \cdot \mathcal{L}_{\text{MR-STFT}}(\hat{s}, s) + 0.1 \cdot \mathcal{L}_{\text{leakage}}(\hat{s}, i)$$
-As noted in Section 3.2, $\mathcal{L}_{\text{leakage}}$ penalizes normalized cross-correlation against the constructed residual $i(t) = x(t) - s_{\text{unscaled}}(t)$, which contains a target-scaling residual.
+The leakage loss penalizes normalized cross-correlation between the estimated output and the training-time interference residual $i(t) = x(t) - s_{\text{unscaled}}(t)$. Because the original residual construction does not account for target-source gain in all source slots, this training-time residual may contain a component of the target speech and should not be interpreted as perfectly isolated interference.
 
 Optimization uses **`torch.optim.Adam`** (verified via `decoupled_weight_decay=False` in `best_stage_c_sanada.pt` `optimizer_state_dict`, not `AdamW`) with `weight_decay=1e-5`, `betas=(0.9, 0.999)`, `ReduceLROnPlateau(mode="min", factor=0.5, patience=1)`, and gradient norm clipping `clip_grad_norm_(model.parameters(), max_norm=5.0)`.
 
@@ -144,12 +144,13 @@ All held-out evaluations cover `300` test mixtures yielding `1,500` target extra
    - **`pilot_arm_b` (`dataset_fixed.py`):** Continues Stage C with the corrected interference-gain construction (`target_mix_gain = 1.0 if s_idx == 0 else 10**(-3/20)`).
    This comparison is designed to investigate the effect of the interference-residual correction during short continuation training. Since each arm was evaluated using a single run and random seed, the results should be interpreted as preliminary rather than definitive causal evidence, and do not constitute an architectural ablation of the USEF-TFGridNet backbone.
 
-**Evaluation Metric Definitions:** Let $\hat{s}$ denote the estimated target waveform, $m$ the mixture, $s_t$ the clean target, and $s_i$ the true composite interference (evaluated at `16 kHz` in `evaluate_ab_study.py`):
+**Evaluation Metric Definitions:** Let $\hat{s}$ denote the estimated target waveform, $m$ the mixture, $s_t$ the clean target, $s_i$ the true composite interference (evaluated at `16 kHz` in `evaluate_ab_study.py`), and $\epsilon$ a small numerical stabilizer (`1e-8` in `losses.py`; `1e-12` in `compute_projection_metrics`):
 - **SI-SNR and SI-SNRi:** Zero-mean waveforms $\tilde{s}_t = s_t - \bar{s}_t$ and $\tilde{y} = \hat{s} - \bar{\hat{s}}$, target projection $s_{\text{proj}} = \frac{\langle \tilde{y}, \tilde{s}_t \rangle}{\|\tilde{s}_t\|_2^2 + \epsilon}\tilde{s}_t$, $\text{SI-SNR}(\hat{s}, s_t) = 10 \log_{10} \frac{\|s_{\text{proj}}\|_2^2}{\|\tilde{y} - s_{\text{proj}}\|_2^2 + \epsilon}$, and $\text{SI-SNRi} = \text{SI-SNR}(\hat{s}, s_t) - \text{SI-SNR}(m, s_t)$.
 - **SI-SDR:** Same projection ratio computed without mean subtraction (`zero_mean=False` in `losses.py`).
 - **Mean Squared-Cosine Interferer Leakage:** Normalized squared inner product between $\hat{s}$ and $s_i$:
   $$\operatorname{Leak}_{\cos^2}(\hat{s}, s_i) = \frac{|\langle \hat{s}, s_i \rangle|^2}{\|\hat{s}\|_2^2 \, \|s_i\|_2^2 + \epsilon} \in [0, 1]$$
-- **Interferer Suppression (dB):** Least-squares projection of $m$ and $\hat{s}$ onto basis $[s_t, s_i]$ yielding interference coefficients $b_{\text{mix},1}$ and $b_{\text{out},1}$, with $\text{Supp}_{\text{dB}} = 10 \log_{10}\left(\frac{b_{\text{mix},1}^2 + \epsilon}{b_{\text{out},1}^2 + \epsilon}\right)$.
+- **Interferer Suppression (dB):** Least-squares projection of $m$ and $\hat{s}$ onto basis $[s_t, s_i]$ yielding mixture interference coefficient $b_{\mathrm{mix},1}$ and output interference coefficient $b_{\mathrm{out},1}$, with:
+  $$\operatorname{Supp}_{\mathrm{dB}} = 10 \log_{10} \left( \frac{b_{\mathrm{mix},1}^2 + \epsilon}{b_{\mathrm{out},1}^2 + \epsilon} \right)$$
 
 Because Protocol 1 and Protocol 2 differ in evaluation script, conditioning flags and compared checkpoints, their results are reported in separate tables and are not merged.
 
@@ -161,7 +162,7 @@ Because Protocol 1 and Protocol 2 differ in evaluation script, conditioning flag
 Executed Colab training logs (`SANADA_TSE_Training.ipynb`, Cell 2 `nvidia-smi` output) confirm an **`NVIDIA L4` GPU (`23.66 GB` VRAM, CUDA `13.0`, Driver `580.82.07`)** as the training accelerator for Stages A–C. Local application inference and the three-model CPU evaluation ran on a Windows 10 Pro workstation (`Intel Core i7-10850H`, `31.72 GB` RAM, `Python 3.14.2`, `torch 2.13.0+cpu`, CPU execution). Training and local inference hardware are separate and should not be compared directly.
 
 ### 4.2 Software Frameworks
-`Python 3.14.2`, `PyTorch 2.13.0+cpu`, `torchaudio 2.11.0+cpu`, `NumPy 2.4.3`, `SciPy 1.17.1`, `soundfile 0.14.0`, `FastAPI 0.135.3`, `Uvicorn 0.44.0`, `React`, `Vite`, and `Tailwind CSS`.
+`Python 3.14.2`, `PyTorch 2.13.0+cpu`, `torchaudio 2.11.0+cpu`, `NumPy 2.4.3`, `SciPy 1.17.1`, `soundfile 0.14.0`, `FastAPI 0.135.3`, `Uvicorn 0.44.0`, `React ^19.3.1`, `Vite ^8.3.5`, and `Tailwind CSS ^4.3.3` (from `frontend-user/package.json`).
 
 ### 4.3 Training Configuration
 Executed hyperparameter settings from `SANADA_TSE_Training.ipynb` (Cells 15, 19, 21) and `train.py`:
@@ -281,7 +282,7 @@ Verified FastAPI endpoints in `backend/app.py`:
 
 ## 9. CONCLUSION
 
-This study adapted a pretrained speaker-embedding-free USEF-TFGridNet model (`15,641,885` trainable parameters) to the SANADA multi-speaker dataset via three-stage progressive fine-tuning on an NVIDIA L4 GPU: Stage A (`2,000` two-speaker training pairs), Stage B (`4,000` four-speaker training pairs), and Stage C (`2,000` two-speaker, `4,000` four-speaker and `9,000` nine-speaker training pairs in a `ConcatDataset` curriculum, giving `15,000` training pairs in total at `13.3% / 26.7% / 60.0%`).
+This study adapted a pretrained speaker-embedding-free USEF-TFGridNet model (`15,641,885` trainable parameters) to the SANADA multi-speaker dataset via three-stage progressive fine-tuning on an NVIDIA L4 GPU: Stage A (`2,000` two-speaker training pairs), Stage B (`4,000` four-speaker training pairs), and Stage C (`2,000` two-speaker, `4,000` four-speaker and `9,000` nine-speaker training pairs in mixed-speaker `ConcatDataset` training, giving `15,000` training pairs in total at `13.3% / 26.7% / 60.0%`).
 
 Under the baseline-comparison protocol (`1,500` cases), Stage C achieved `11.68 dB` mean SI-SNRi vs. `1.71 dB` for the pretrained baseline (`+9.97 dB`). Under the three-model CPU evaluation with VAD, comprising `4,500` model-case evaluations across `1,500` shared held-out target-extraction cases, Stage C achieved `11.043 dB` overall mean SI-SNRi (`13.996 dB`, `14.749 dB` and `8.739 dB` across two-, four- and nine-speaker mixtures), outperforming `pilot_arm_a` (`9.697 dB`) and `pilot_arm_b` (`9.340 dB`) in SI-SNRi while highlighting a speaker-count-dependent interferer-leakage trade-off for future optimization. Finally, the Stage C model was integrated into a local React, FastAPI and PyTorch web application for interactive target speaker extraction.
 
