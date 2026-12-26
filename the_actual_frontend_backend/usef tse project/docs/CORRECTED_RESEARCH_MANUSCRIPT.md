@@ -104,7 +104,7 @@ The training data pipeline (`dataset.py`, seed `42`) applies:
 - `2` pooled enrollment utterances per target speaker (`--num-enroll-samples 2`).
 - Energy-based Voice Activity Detection (VAD) on enrollment audio (`30 ms` frame length, `10 ms` hop length, `-30 dB` relative energy threshold, `200 ms` minimum active speech).
 
-**Mixture and Target Scaling Note:** In `dataset.py`, the interference residual is formed as $i(t) = x(t) - s_{\text{unscaled}}(t)$. Because the target source inside the pre-mixed SANADA mixture $x(t)$ is scaled (e.g., by $1/\sqrt{2} \approx 0.7071$) while `target_chunk` is loaded from the unscaled source recording, the constructed residual $i(t)$ retains a residual target-speech component rather than representing purely interfering speech. This scaling inconsistency is disclosed as a methodological limitation in Section 8.1.
+**Mixture and Target Scaling Note:** Inspection of `SANADA/Code/MIX_GENERATOR.ipynb` confirms that mixtures were generated using `pydub.AudioSegment.overlay(next_clip - 3.0)`: source slot `0` (`s_idx == 0`) has linear gain `1.0` (`0 dB`), whereas subsequent slots (`s_idx >= 1`) have linear gain $10^{-3/20} \approx 0.70795$ (`-3.0 dB`). In the original `dataset.py`, the interference residual was formed as $i(t) = x(t) - s_{\text{unscaled}}(t)$, which subtracts unscaled target speech from a `-3 dB` scaled target in slots `s_idx >= 1` and thus leaves a residual target component in $i(t)$. In `dataset_fixed.py` (used by `pilot_arm_b`), this is corrected via $i(t) = x(t) - g_s \, s_{\text{unscaled}}(t)$ with $g_s = 1.0$ for `s_idx == 0` and $g_s = 10^{-3/20}$ for `s_idx >= 1` (noting that `pydub` integer mixing may still introduce minor quantization/clipping when peaks exceed full scale).
 
 ### 3.3 Model Architecture
 The model uses the `Tar_Model` (USEF-TFGridNet) architecture (`15,641,885` parameters, all trainable), as illustrated in Figure 3.1. Mixture and VAD-processed reference signals pass through `CleanSTFT` (`n_fft=128`, `hop_length=64`, `win_length=128`, `65` frequency bins) and Conv2D encoders (`emb_dim=128`), followed by `TF_gridnet_attentionblock` cross-attention (`n_head=4`, `approx_qk_dim=512`, `PReLU`), `6` TF-GridNet blocks (`hidden_channels=256`, `emb_dim=128`), a Deconv2D decoder, and `CleaniSTFT`.
@@ -116,7 +116,7 @@ The model uses the `Tar_Model` (USEF-TFGridNet) architecture (`15,641,885` param
 The pretrained WSJ0-2mix checkpoint (`usef_tfgridnet_wsj02mix.pth.tar`) is adapted through three sequential stages:
 - **Stage A (Two-speaker fine-tuning):** `Org_Mix_2_Sounds` (`2,000` training pairs), `lr = 5e-5`, `10` completed epochs, best validation SI-SNRi = `17.49 dB`.
 - **Stage B (Four-speaker fine-tuning):** Initialized from Stage A best checkpoint; `Org_Mix_4_Sounds` (`4,000` training pairs), `lr = 3e-5`, `5` completed epochs, best validation SI-SNRi = `14.15 dB`.
-- **Stage C (Multi-speaker curriculum fine-tuning):** Initialized from Stage B best checkpoint; `lr = 2e-5`, `3` completed epochs (best checkpoint at Epoch 3, validation SI-SNRi = `12.56 dB`, `val_loss = 0.1902`).
+- **Stage C (Multi-speaker curriculum fine-tuning):** Initialized from Stage B best checkpoint; `lr = 2e-5`, planned for `5` epochs, with `3` completed epochs in the executed run. Checkpoints were selected by minimum validation composite loss (`val_loss` in `train.py`, without using the test set); Epoch 3 achieved the lowest `val_loss` (`0.1902`, corresponding to validation SI-SNRi `12.56 dB`).
 
 **Actual Stage C Sample Distribution:** Although `CURRICULUM_RATIOS` in `dataset.py` declared `50% / 30% / 20%` ratios, the executed `build_dataset(..., mix_type="curriculum")` instantiated `torch.utils.data.ConcatDataset([ds2, ds4, ds9])`, yielding the actual training distribution below:
 
@@ -138,11 +138,17 @@ Optimization uses **`torch.optim.Adam`** (verified via `decoupled_weight_decay=F
 
 ### 3.6 Evaluation Protocols
 All held-out evaluations cover `300` test mixtures yielding `1,500` target extraction cases (`200` two-speaker, `400` four-speaker, `900` nine-speaker). Two distinct evaluation protocols are reported separately:
-1. **Protocol 1 (`evaluate.py`, earlier baseline comparison):** Compares the pretrained WSJ0-2mix baseline against Stage C using SI-SNRi across all `1,500` test extractions.
-2. **Protocol 2 (`evaluate_ab_study.py --use-vad --device cpu`, three-model evaluation):** Evaluates `stage_c` alongside two 1-epoch Stage C continuation pilots (`1,500` training samples, `batch_size=1`, `accum_steps=2`, `lr=2e-5`, `seed=42`, initialized from `best_stage_c_sanada.pt`; `4,500` total test extractions, `0` failures) using identical VAD conditioning (`use_vad=True`), reporting SI-SNRi, output SI-SNR, SI-SDR, interferer leakage ($\cos^2$), and interferer suppression (dB):
-   - **`pilot_arm_a` (`dataset_orig.py`):** Continues Stage C with the original unscaled interference construction (`interferer_chunk = mix_chunk - target_chunk`), retaining the target-scaling residual for slots `s_idx >= 1`.
-   - **`pilot_arm_b` (`dataset_fixed.py`):** Continues Stage C with the corrected interference-gain construction (`target_mix_gain = 1.0 if s_idx == 0 else 10**(-3/20)`, `interferer_chunk = mix_chunk - target_mix_gain * target_chunk`) so $\mathcal{L}_{\text{leakage}}$ penalizes only interfering speech.
+1. **Protocol 1 (`evaluate.py`, earlier baseline comparison):** Compares the pretrained WSJ0-2mix baseline against Stage C using SI-SNRi across all `1,500` test extractions. In `evaluate.py` (`find_reference_file`), enrollment utterances are guaranteed to belong to the target speaker and exclude the target source clip inside the mixture, searching `Multichannel4SpeakersTrim` (`test` $\to$ `val` $\to$ `train`) then `Multichannel9SpeakersTrim` (`test` $\to$ `val` $\to$ `train`) and selecting the first sorted non-target `.wav` file; thus, `test`-split enrollment recordings are used whenever available.
+2. **Protocol 2 (`evaluate_ab_study.py --use-vad --device cpu`, three-model evaluation):** Evaluates `stage_c` alongside two 1-epoch Stage C continuation pilots (`1,500` training samples, `batch_size=1`, `accum_steps=2`, `lr=2e-5`, `seed=42`, initialized from `best_stage_c_sanada.pt`; `4,500` total test extractions, `0` failures) using identical VAD conditioning (`use_vad=True`) and `find_heldout_reference` (`test` $\to$ `val`, excluding the target source clip).
+   - **`pilot_arm_a` (`dataset_orig.py`):** Continues Stage C with the original unscaled interference construction (`interferer_chunk = mix_chunk - target_chunk`).
+   - **`pilot_arm_b` (`dataset_fixed.py`):** Continues Stage C with the corrected interference-gain construction (`target_mix_gain = 1.0 if s_idx == 0 else 10**(-3/20)`).
    This comparison isolates the effect of the interference-residual fix during short continuation training and is not an architectural ablation of the USEF-TFGridNet backbone.
+
+**Evaluation Metric Definitions:** Let $\hat{s}$ denote the estimated target waveform, $m$ the mixture, $s_t$ the clean target, and $s_i$ the true composite interference (evaluated at `16 kHz` in `evaluate_ab_study.py`):
+- **SI-SNR and SI-SNRi:** Zero-mean waveforms $\tilde{s}_t = s_t - \bar{s}_t$ and $\tilde{y} = \hat{s} - \bar{\hat{s}}$, target projection $s_{\text{proj}} = \frac{\langle \tilde{y}, \tilde{s}_t \rangle}{\|\tilde{s}_t\|_2^2 + \epsilon}\tilde{s}_t$, $\text{SI-SNR}(\hat{s}, s_t) = 10 \log_{10} \frac{\|s_{\text{proj}}\|_2^2}{\|\tilde{y} - s_{\text{proj}}\|_2^2 + \epsilon}$, and $\text{SI-SNRi} = \text{SI-SNR}(\hat{s}, s_t) - \text{SI-SNR}(m, s_t)$.
+- **SI-SDR:** Same projection ratio computed without mean subtraction (`zero_mean=False` in `losses.py`).
+- **Interferer Leakage ($\cos^2$):** Normalized squared inner product between $\hat{s}$ and $s_i$, $\text{Leak}_{\cos^2}(\hat{s}, s_i) = \frac{\langle \hat{s}, s_i \rangle^2}{\|\hat{s}\|_2^2 \|s_i\|_2^2 + \epsilon} \in [0, 1]$.
+- **Interferer Suppression (dB):** Least-squares projection of $m$ and $\hat{s}$ onto basis $[s_t, s_i]$ yielding interference coefficients $b_{\text{mix},1}$ and $b_{\text{out},1}$, with $\text{Supp}_{\text{dB}} = 10 \log_{10}\left(\frac{b_{\text{mix},1}^2 + \epsilon}{b_{\text{out},1}^2 + \epsilon}\right)$.
 
 Because Protocol 1 and Protocol 2 differ in evaluation script, conditioning flags and compared checkpoints, their results are reported in separate tables and are not merged.
 
@@ -229,7 +235,7 @@ Because no architectural ablation against a fixed-embedding baseline was conduct
 
 ## 7. APPLICATION DEVELOPMENT AND DEMONSTRATION
 
-The Stage C checkpoint (`best_stage_c_sanada.pt`) is integrated into a local client–server web application (Figure 7.1) built with React, Vite and Tailwind CSS (`frontend-user`) communicating via HTTP REST with FastAPI and Uvicorn (`--workers 1`, `backend/app.py`).
+The Stage C checkpoint (`best_stage_c_sanada.pt`) is integrated into a local client–server web application (Figure 7.1) built with React, Vite and Tailwind CSS (`frontend-user`) communicating via HTTP REST with FastAPI and Uvicorn (`--workers 1`, `backend/app.py`). While the neural network processes audio at its native `8 kHz` rate, `USEFExtractor` in `backend/inference.py` upsamples the extracted waveform from `8 kHz` back to `16 kHz` via polyphase anti-aliasing sinc interpolation (`torchaudio.transforms.Resample(8000, 16000)`) before writing 16-bit PCM WAV output (`OUTPUT_SR = 16000`), matching the `16 kHz` playback and download metadata displayed in Figure 7.3.
 
 > **[Insert Figure 7.1 here]** (`docs/figures/figure_5_1_system_architecture.png`)  
 > *Figure 7.1: Client–server architecture of the USEF-TSE web application.*
@@ -283,7 +289,7 @@ Under the baseline-comparison protocol (`1,500` cases), Stage C achieved `11.68 
 ## REFERENCES
 [1] B. Zeng and M. Li, "USEF-TSE: Universal Speaker Embedding Free Target Speaker Extraction," *IEEE Transactions on Audio, Speech, and Language Processing*, vol. 33, pp. 2110–2124, 2025, doi: 10.1109/TASLPRO.2025.3572756.  
 [2] Z.-Q. Wang, S. Cornell, S. Choi, Y. Lee, B.-Y. Kim, and S. Watanabe, "TF-GridNet: Integrating Full- and Sub-Band Modeling for Speech Separation," *IEEE/ACM Transactions on Audio, Speech, and Language Processing*, vol. 31, pp. 3221–3236, 2023, doi: 10.1109/TASLP.2023.3304482.  
-[3] J. Zhao, S. Gao, and T. Shinozaki, "Time-Domain Target-Speaker Speech Separation with Waveform-Based Speaker Embedding," in *Proc. Interspeech*, 2020, doi: 10.21437/Interspeech.2020-2108.  
+[3] J. Zhao, S. Gao, and T. Shinozaki, "Time-Domain Target-Speaker Speech Separation with Waveform-Based Speaker Embedding," in *Proc. Interspeech 2020*, pp. 1436–1440, 2020, doi: 10.21437/Interspeech.2020-2108.  
 [4] F. Hao, X. Li, and C. Zheng, "X-TF-GridNet: A Time–Frequency Domain Target Speaker Extraction Network with Adaptive Speaker Embedding Fusion," *Information Fusion*, vol. 112, Art. no. 102550, 2024, doi: 10.1016/j.inffus.2024.102550.  
 
 ---
