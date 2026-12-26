@@ -1,0 +1,93 @@
+{
+  "checkpoints": {
+    "stage_c": {
+      "path": "D:\\3rd_yr_PS\\Acoustic_PS\\Acoustic_PS_FINAL\\the_actual_frontend_backend\\usef tse project\\backend\\checkpoints\\best_stage_c_sanada.pt",
+      "sha256": "C184FE04C7C1FEC9C5B1FA00D405365AEEEABFA253EE9B926874E6D000F2A7D6"
+    }
+  },
+  "use_vad": true,
+  "max_mixtures_per_category": 1,
+  "category_summary": [
+    {
+      "model": "stage_c",
+      "category": "Org_Mix_2_Sounds",
+      "count": 2,
+      "mean_sisnri_db": 12.752,
+      "mean_output_sisnr_db": 12.838,
+      "mean_output_sisdr_db": 12.838,
+      "mean_sisdri_db": 12.751,
+      "mean_interf_leakage_cos2": 0.00239,
+      "mean_interf_energy_share_pct": 0.163,
+      "mean_interf_suppression_db": 25.696,
+      "mean_target_energy_share_pct": 94.662,
+      "mean_target_abs_corr": 0.9732
+    },
+    {
+      "model": "stage_c",
+      "category": "Org_Mix_4_Sounds",
+      "count": 4,
+      "mean_sisnri_db": 14.149,
+      "mean_output_sisnr_db": 8.44,
+      "mean_output_sisdr_db": 8.44,
+      "mean_sisdri_db": 14.149,
+      "mean_interf_leakage_cos2": 0.01086,
+      "mean_interf_energy_share_pct": 1.014,
+      "mean_interf_suppression_db": 27.305,
+      "mean_target_energy_share_pct": 85.594,
+      "mean_target_abs_corr": 0.9248
+    },
+    {
+      "model": "stage_c",
+      "category": "Org_Mix_9_Sounds",
+      "count": 9,
+      "mean_sisnri_db": 10.123,
+      "mean_output_sisnr_db": -5.54,
+      "mean_output_sisdr_db": -5.543,
+      "mean_sisdri_db": 10.119,
+      "mean_interf_leakage_cos2": 0.22369,
+      "mean_interf_energy_share_pct": 22.376,
+      "mean_interf_suppression_db": 22.122,
+      "mean_target_energy_share_pct": 27.83,
+      "mean_target_abs_corr": 0.4604
+    },
+    {
+      "model": "stage_c",
+      "category": "ALL",
+      "count": 15,
+      "mean_sisnri_db": 11.547,
+      "mean_output_sisnr_db": 0.639,
+      "mean_output_sisdr_db": 0.636,
+      "mean_sisdri_db": 11.545,
+      "mean_interf_leakage_cos2": 0.137429,
+      "mean_interf_energy_share_pct": 13.718,
+      "mean_interf_suppression_db": 23.981,
+      "mean_target_energy_share_pct": 52.145,
+      "mean_target_abs_corr": 0.6526
+    }
+  ],
+  "difficult_mix00000_speaker4": [
+    {
+      "model": "stage_c",
+      "mix_type": "Org_Mix_9_Sounds",
+      "num_speakers": 9,
+      "mixture_index": 0,
+      "mixture_file": "mix_00000.wav",
+      "speaker_slot": 1,
+      "target_speaker": "Speaker4",
+      "target_file": "Speaker4_sample_0481.wav",
+      "reference_file": "Speaker4_sample_0000.wav",
+      "input_sisnr_db": -16.15446,
+      "output_sisnr_db": -7.71915,
+      "sisnri_db": 8.43531,
+      "input_sisdr_db": -16.15448,
+      "output_sisdr_db": -7.72389,
+      "sisdri_db": 8.43059,
+      "interf_leakage_cos2": 0.24498,
+      "interf_energy_share_pct": 24.26754,
+      "interf_suppression_db": 21.49139,
+      "target_energy_share_pct": 14.21802,
+      "target_abs_corr": 0.3803,
+      "target_rel_gain": 0.43098
+    }
+  ]
+}
